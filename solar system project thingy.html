@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Solar System DV</title>
+
+<style>
+  /* ===== BASIC PAGE SETUP ===== */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: black;
+    color: white;
+    font-family: Georgia, serif;
+    overflow: hidden;        /* no scrollbars */
+  }
+  canvas { position: fixed; top: 0; left: 0; }  /* the 3D scene fills the screen */
+
+  /* ===== THE "GLASS" LOOK (reused on lots of things) ===== */
+  .glass {
+    background: rgba(20, 25, 55, 0.45);
+    border: 1px solid rgba(190, 205, 255, 0.25);
+    backdrop-filter: blur(16px);          /* blurs whatever is behind it */
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  /* ===== HOME SCREEN ===== */
+  #homeScreen {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    transition: opacity 1s;               /* fades smoothly */
+    z-index: 10;
+  }
+  #homeScreen.hidden { opacity: 0; pointer-events: none; }
+  #homeBox { padding: 50px 60px; border-radius: 28px; text-align: center; }
+  #homeBox h1 { font-size: 56px; font-weight: normal; text-shadow: 0 0 25px #8fb4ff; }
+  #homeBox p { margin: 12px 0 30px; color: #a3afd6; font-style: italic; }
+
+  #enterButton {
+    font-size: 18px; letter-spacing: 2px; color: white; cursor: pointer;
+    padding: 14px 50px; border-radius: 40px;
+    background: rgba(255, 140, 40, 0.45);
+    border: 1px solid orange;
+    box-shadow: 0 0 25px orange;          /* the glow */
+  }
+  #enterButton:hover { box-shadow: 0 0 45px orange; }
+
+  /* ===== HUD (buttons shown after you enter) ===== */
+  #hud { opacity: 0; transition: opacity 1s; }
+  #hud.visible { opacity: 1; }
+
+  .smallButton {
+    position: fixed; top: 18px; padding: 9px 18px; border-radius: 22px;
+    color: white; cursor: pointer; font-size: 14px; z-index: 5;
+  }
+  .smallButton:hover { background: rgba(143, 180, 255, 0.3); }
+  #homeButton { left: 18px; }
+  #pauseButton { left: 105px; }
+
+  /* bottom bar with one button per planet */
+  #planetBar {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 5px; padding: 8px; border-radius: 30px;
+    max-width: 96vw; overflow-x: auto; z-index: 5;
+  }
+  #planetBar button {
+    background: transparent; border: none; color: white; cursor: pointer;
+    padding: 7px 13px; border-radius: 20px; font-size: 13px; white-space: nowrap;
+  }
+  #planetBar button:hover { background: rgba(255, 255, 255, 0.12); }
+  #planetBar button.active { background: rgba(143, 180, 255, 0.35); }
+
+  /* info card on the right side */
+  #infoCard {
+    position: fixed; top: 70px; right: 20px; width: 310px;
+    max-width: calc(100vw - 40px); padding: 24px; border-radius: 22px; z-index: 5;
+    transform: translateX(120%);           /* hidden off-screen to the right */
+    transition: transform 0.7s;
+  }
+  #infoCard.open { transform: translateX(0); }  /* slides in */
+  #infoCard h2 { font-size: 30px; font-weight: normal; }
+  #infoCard .subtitle { color: #a3afd6; font-style: italic; margin-bottom: 14px; }
+  #infoCard .row { font-size: 14px; margin: 6px 0; }
+  #infoCard .row span { color: #a3afd6; }
+  #infoCard ul { margin: 14px 0 16px 18px; font-size: 14px; line-height: 1.5; }
+  #infoCard li { margin-bottom: 6px; }
+  #backButton { padding: 9px 18px; border-radius: 22px; color: white; cursor: pointer; font-size: 14px; }
+
+  /* little name tag that follows the mouse */
+  #hoverLabel {
+    position: fixed; pointer-events: none; opacity: 0; z-index: 6;
+    padding: 4px 12px; border-radius: 14px; font-size: 13px; background: rgba(10, 14, 35, 0.8);
+  }
+</style>
+</head>
+
+<body>
+
+<!-- ===== HTML: the things you see on top of the 3D scene ===== -->
+<div id="homeScreen">
+  <div id="homeBox" class="glass">
+    <h1>The Solar System DV</h1>
+    <p>Eight worlds, one star, endless dark between.</p>
+    <button id="enterButton" class="glass">Enter</button>
+  </div>
+</div>
+
+<div id="hud">
+  <button id="homeButton" class="smallButton glass">Home</button>
+  <button id="pauseButton" class="smallButton glass">Pause</button>
+  <div id="planetBar" class="glass"></div>
+  <div id="infoCard" class="glass"></div>
+</div>
+<div id="hoverLabel"></div>
+
+<!-- Three.js is the library that does the 3D. OrbitControls lets you drag the camera. -->
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+// =====================================================================
+// STEP 1: THE PLANET LIST
+// Every planet is one block. Edit the text here to change the site.
+//   size          = how big the ball looks
+//   orbitDistance = how far from the Sun
+//   yearLength    = days to circle the Sun (used for orbit speed)
+//   look          = which texture style to draw
+//   colors        = the colors used when drawing the texture
+// =====================================================================
+const planets = [
+  {
+    name: 'Sun', subtitle: 'Our star',
+    size: 6, orbitDistance: 0, yearLength: 0, look: 'sun',
+    colors: ['#ff9a1f', '#ffd24a'], buttonColor: '#ffb347',
+    distance: '0 km (center)', diameter: '1,392,700 km', period: 'About 230 million years around the galaxy',
+    facts: [
+      'Holds 99.86% of all the mass in the Solar System.',
+      'Its core reaches about 15 million °C.',
+      'Sunlight takes about 8 minutes to reach Earth.'
+    ]
+  },
+  {
+    name: 'Mercury', subtitle: 'The swift messenger',
+    size: 1.1, orbitDistance: 14, yearLength: 88, look: 'rocky',
+    colors: ['#8c8279', '#b8ada2', '#5e5750'], buttonColor: '#b0a69a',
+    distance: '57.9 million km', diameter: '4,879 km', period: '88 Earth days',
+    facts: [
+      'The smallest planet and the closest to the Sun.',
+      'Days are scorching and nights drop to about -180 °C.',
+      'One solar day lasts about 176 Earth days.'
+    ]
+  },
+  {
+    name: 'Venus', subtitle: 'The veiled twin',
+    size: 1.9, orbitDistance: 20, yearLength: 225, look: 'cloudy',
+    colors: ['#d9b27a', '#eed3a0', '#b98a4e'], buttonColor: '#e6c48c',
+    distance: '108.2 million km', diameter: '12,104 km', period: '225 Earth days',
+    facts: [
+      'The hottest planet, at about 465 °C.',
+      'It spins backwards compared with most planets.',
+      'A day on Venus is longer than its year.'
+    ]
+  },
+  {
+    name: 'Earth', subtitle: 'The pale blue dot',
+    size: 2, orbitDistance: 27, yearLength: 365, look: 'earth',
+    colors: ['#1c58a2', '#2f8f4e', '#ffffff'], buttonColor: '#4f93e0',
+    distance: '149.6 million km', diameter: '12,742 km', period: '365.25 days',
+    facts: [
+      'The only known world with life.',
+      'About 71% of its surface is covered by water.',
+      'The Moon drifts away about 3.8 cm every year.'
+    ]
+  },
+  {
+    name: 'Mars', subtitle: 'The red planet',
+    size: 1.5, orbitDistance: 34, yearLength: 687, look: 'rocky',
+    colors: ['#b5532f', '#d9794a', '#7a3118'], buttonColor: '#d1673c',
+    distance: '227.9 million km', diameter: '6,779 km', period: '687 Earth days',
+    facts: [
+      'Home to Olympus Mons, the tallest volcano known in the Solar System.',
+      'Its red color comes from rust (iron oxide).',
+      'Has two tiny moons: Phobos and Deimos.'
+    ]
+  },
+  {
+    name: 'Jupiter', subtitle: 'The giant',
+    size: 4.6, orbitDistance: 50, yearLength: 4333, look: 'striped',
+    colors: ['#c9a27a', '#e8d3b0', '#9a6a47', '#f3e8d4'], buttonColor: '#d9b48a',
+    distance: '778.5 million km', diameter: '139,820 km', period: '11.9 Earth years',
+    facts: [
+      'More than twice as massive as all other planets combined.',
+      'The Great Red Spot is a storm wider than Earth.',
+      'Spins once in under 10 hours.'
+    ]
+  },
+  {
+    name: 'Saturn', subtitle: 'Lord of the rings', hasRings: true,
+    size: 3.9, orbitDistance: 68, yearLength: 10759, look: 'striped',
+    colors: ['#d8c08a', '#ecdcae', '#b89b60', '#f4ead0'], buttonColor: '#e3cd96',
+    distance: '1.43 billion km', diameter: '116,460 km', period: '29.5 Earth years',
+    facts: [
+      'Its rings are mostly water ice.',
+      'It is less dense than water.',
+      'Its moon Titan has methane lakes.'
+    ]
+  },
+  {
+    name: 'Uranus', subtitle: 'The sideways ice giant',
+    size: 2.7, orbitDistance: 84, yearLength: 30687, look: 'smooth',
+    colors: ['#7ccbd4', '#c4f1f4'], buttonColor: '#a9e6ea',
+    distance: '2.87 billion km', diameter: '50,724 km', period: '84 Earth years',
+    facts: [
+      'Tilted about 98 degrees, so it rolls around the Sun on its side.',
+      'Methane in its air gives it a cyan color.',
+      'Has 27 known moons.'
+    ]
+  },
+  {
+    name: 'Neptune', subtitle: 'The distant blue world',
+    size: 2.6, orbitDistance: 98, yearLength: 60190, look: 'smooth',
+    colors: ['#1e3a9c', '#4f7bf0'], buttonColor: '#4a72ec',
+    distance: '4.5 billion km', diameter: '49,244 km', period: '164.8 Earth years',
+    facts: [
+      'Winds reach about 2,000 km/h, the fastest in the Solar System.',
+      'Found in 1846 by using math before anyone saw it.',
+      'It has only completed one orbit since its discovery.'
+    ]
+  }
+];
+
+// =====================================================================
+// STEP 2: SET UP THE 3D WORLD
+// scene = the world, camera = your eyes, renderer = draws it on screen
+// =====================================================================
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 4000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+
+// OrbitControls = drag to rotate, scroll to zoom, right-drag to pan
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;   // smooth, floaty movement
+controls.enabled = false;        // off on the home screen
+
+// Lights: a soft overall light + a bright light inside the Sun
+scene.add(new THREE.AmbientLight(0x404868, 0.9));
+scene.add(new THREE.PointLight(0xfff0d8, 2.2, 0, 0.6));
+
+// small helper: random number between min and max
+function random(min, max) { return min + Math.random() * (max - min); }
+
+// =====================================================================
+// STEP 3: STARS (three layers: small white, medium blue, big yellow)
+// =====================================================================
+const starLayers = [];
+
+function makeStars(count, size, color) {
+  const positions = [];
+  for (let i = 0; i < count; i++) {
+    // pick a random direction and put the star far away in that direction
+    const direction = new THREE.Vector3(random(-1, 1), random(-1, 1), random(-1, 1)).normalize();
+    positions.push(direction.x * random(900, 1800), direction.y * random(900, 1800), direction.z * random(900, 1800));
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const material = new THREE.PointsMaterial({ size: size, color: color, sizeAttenuation: false });
+  const stars = new THREE.Points(geometry, material);
+  scene.add(stars);
+  starLayers.push(stars);
+}
+makeStars(2500, 1.1, 0xffffff);
+makeStars(900, 1.8, 0xbcd0ff);
+makeStars(250, 2.6, 0xffe2b8);
+
+// =====================================================================
+// STEP 4: GLOWS (used for the Sun's aura and the faint space clouds)
+// We draw a soft fading circle on a canvas and show it as a flat sprite.
+// =====================================================================
+function makeGlow(rgbColor, size, opacity, x, y, z) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  gradient.addColorStop(0, 'rgba(' + rgbColor + ', 0.9)');   // bright in the middle
+  gradient.addColorStop(0.4, 'rgba(' + rgbColor + ', 0.25)');
+  gradient.addColorStop(1, 'rgba(' + rgbColor + ', 0)');     // invisible at the edge
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const material = new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(canvas),
+    transparent: true, opacity: opacity,
+    blending: THREE.AdditiveBlending,   // colors add up, which looks like light
+    depthWrite: false
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(size, size, 1);
+  sprite.position.set(x, y, z);
+  scene.add(sprite);
+}
+
+// distant nebula clouds (purple, pink, blue, orange)
+makeGlow('120,70,255', 1100, 0.5, -700, 200, -900);
+makeGlow('255,80,160', 1000, 0.45, 800, -150, -800);
+makeGlow('60,150,255', 1100, 0.45, 200, 300, 900);
+makeGlow('255,120,60', 900, 0.4, -850, -250, 500);
+
+// =====================================================================
+// STEP 5: DRAWING PLANET TEXTURES
+// Instead of image files, we paint each planet on a hidden canvas.
+// =====================================================================
+function paintBlobs(ctx, colors, howMany, minSize, maxSize) {
+  for (let i = 0; i < howMany; i++) {
+    ctx.globalAlpha = random(0.05, 0.3);
+    ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+    ctx.beginPath();
+    ctx.ellipse(random(0, 1024), random(0, 512), random(minSize, maxSize), random(minSize, maxSize), 0, 0, 7);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function makeTexture(planet) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024; canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const colors = planet.colors;
+
+  // start with a flat base color
+  ctx.fillStyle = colors[0];
+  ctx.fillRect(0, 0, 1024, 512);
+
+  if (planet.look === 'sun') {
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(0, 128, 1024, 256);
+    paintBlobs(ctx, ['#ff6a00', '#fff2a0', '#ffb020', '#d94800'], 800, 6, 38);
+  }
+  else if (planet.look === 'rocky') {
+    paintBlobs(ctx, colors, 1200, 3, 30);
+    // craters = little dark circles
+    for (let i = 0; i < 90; i++) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(random(0, 1024), random(0, 512), random(4, 16), 0, 7);
+      ctx.stroke();
+    }
+  }
+  else if (planet.look === 'cloudy') {
+    paintBlobs(ctx, colors, 900, 20, 90);
+  }
+  else if (planet.look === 'striped') {
+    // horizontal bands going down the planet
+    let y = 0;
+    while (y < 512) {
+      const bandHeight = random(8, 34);
+      ctx.globalAlpha = random(0.5, 0.95);
+      ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+      ctx.fillRect(0, y, 1024, bandHeight);
+      y += bandHeight * 0.8;
+    }
+    ctx.globalAlpha = 1;
+    paintBlobs(ctx, colors, 400, 10, 50);
+    if (planet.name === 'Jupiter') {          // the Great Red Spot
+      ctx.fillStyle = 'rgba(176,70,40,0.85)';
+      ctx.beginPath(); ctx.ellipse(660, 330, 48, 26, 0, 0, 7); ctx.fill();
+    }
+  }
+  else if (planet.look === 'smooth') {
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(0, 150, 1024, 210);
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(0, random(0, 512), 1024, random(4, 18));
+    }
+  }
+  else if (planet.look === 'earth') {
+    paintBlobs(ctx, ['#2a7ac0', '#174a8a'], 300, 20, 70);   // ocean shades
+    // green and tan continents
+    for (let i = 0; i < 300; i++) {
+      ctx.fillStyle = Math.random() < 0.25 ? '#b9a56a' : '#2f8f4e';
+      ctx.beginPath();
+      ctx.ellipse(random(0, 1024), random(80, 430), random(15, 45), random(10, 28), random(0, 3), 0, 7);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'white';                    // ice at the poles
+    ctx.fillRect(0, 0, 1024, 28);
+    ctx.fillRect(0, 480, 1024, 32);
+    paintBlobs(ctx, ['#ffffff'], 250, 10, 60);  // clouds
+  }
+
+  return new THREE.CanvasTexture(canvas);
+}
+
+// =====================================================================
+// STEP 6: BUILD EVERY PLANET FROM THE LIST
+// This loop runs once per planet card from STEP 1.
+// =====================================================================
+const clickableBalls = [];   // the list of things the mouse can click
+
+planets.forEach(function (planet) {
+
+  // a "holder" is an empty box that sits at the planet's spot in orbit
+  planet.holder = new THREE.Group();
+  scene.add(planet.holder);
+
+  // the ball itself
+  let material;
+  if (planet.name === 'Sun') {
+    material = new THREE.MeshBasicMaterial({ map: makeTexture(planet) });      // glows by itself
+  } else {
+    material = new THREE.MeshStandardMaterial({ map: makeTexture(planet), roughness: 0.9 });  // lit by the Sun
+  }
+  planet.ball = new THREE.Mesh(new THREE.SphereGeometry(planet.size, 64, 48), material);
+  planet.ball.userData.planet = planet;       // so a click can find out which planet it was
+  planet.holder.add(planet.ball);
+  clickableBalls.push(planet.ball);
+
+  // the Sun gets glowing auras and nothing else
+  if (planet.name === 'Sun') {
+    makeGlow('255,190,80', planet.size * 8, 1, 0, 0, 0);
+    makeGlow('255,120,30', planet.size * 14, 0.5, 0, 0, 0);
+    return;
+  }
+
+  // starting position: a random spot along the orbit
+  planet.angle = random(0, 6.28);
+  planet.spinSpeed = random(0.2, 0.6);
+  // farther planets move slower
+  planet.orbitSpeed = 0.15 * Math.pow(365 / planet.yearLength, 0.6);
+
+  if (planet.name === 'Uranus') planet.ball.rotation.z = 1.7;   // tipped on its side
+
+  // thin ring line showing the orbit path
+  const orbitPoints = [];
+  for (let i = 0; i <= 200; i++) {
+    const a = (i / 200) * Math.PI * 2;
+    orbitPoints.push(new THREE.Vector3(Math.cos(a) * planet.orbitDistance, 0, Math.sin(a) * planet.orbitDistance));
+  }
+  const orbitLine = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(orbitPoints),
+    new THREE.LineBasicMaterial({ color: 0x8fa6ff, transparent: true, opacity: 0.2 })
+  );
+  scene.add(orbitLine);
+
+  if (planet.hasRings) addSaturnRings(planet);
+});
+
+// Saturn's rings: a flat disc with a striped texture
+function addSaturnRings(planet) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 4;
+  const ctx = canvas.getContext('2d');
+  for (let x = 0; x < 512; x++) {
+    const shade = (Math.sin(x * 0.35) + Math.sin(x * 0.11) + 2) / 4;   // wavy stripes
+    const isGap = (x > 300 && x < 330);                                // the dark gap
+    ctx.fillStyle = 'rgba(220,200,150,' + (isGap ? 0 : 0.25 + shade * 0.65) + ')';
+    ctx.fillRect(x, 0, 1, 4);
+  }
+
+  const inner = planet.size * 1.35;
+  const outer = planet.size * 2.3;
+  const geometry = new THREE.RingGeometry(inner, outer, 128);
+
+  // tell the ring how to wrap the stripe texture (distance from center = position in stripe)
+  const pos = geometry.attributes.position;
+  const uv = geometry.attributes.uv;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    uv.setXY(i, (v.length() - inner) / (outer - inner), 0.5);
+  }
+
+  const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(canvas), side: THREE.DoubleSide, transparent: true, depthWrite: false
+  }));
+  ring.rotation.x = Math.PI / 2 - 0.45;   // tilt it
+  planet.holder.add(ring);
+}
+
+// =====================================================================
+// STEP 7: CAMERA MOVEMENT
+// "mode" remembers which screen we are on:
+//   'home'  = title screen, 'system' = free exploring,
+//   'focus' = looking at one planet, 'goingHome' = flying back to title
+// =====================================================================
+let mode = 'home';
+let focusedPlanet = null;
+let paused = false;
+let homeAngle = 0;
+let flight = null;       // holds info about a camera flight while one is happening
+
+const overviewPosition = new THREE.Vector3(0, 95, 150);   // the "see everything" spot
+const centerPoint = new THREE.Vector3(0, 0, 0);
+
+function getHomePosition() {   // a far-away spot that slowly circles around
+  return new THREE.Vector3(Math.sin(homeAngle) * 330, 170, Math.cos(homeAngle) * 330);
+}
+
+function getPlanetPosition(planet) {
+  return planet.ball.getWorldPosition(new THREE.Vector3());
+}
+
+// where should the camera stand to look at a planet?
+function getFocusSpot(planet) {
+  const planetPos = getPlanetPosition(planet);
+  if (planet.name === 'Sun') {
+    return { position: new THREE.Vector3(0, planet.size * 0.9, planet.size * 3.6), lookAt: planetPos };
+  }
+  // stand between the Sun and the planet so we see the lit side
+  const towardPlanet = planetPos.clone().normalize();
+  const distance = planet.size * (planet.hasRings ? 5.2 : 4);
+  const position = planetPos.clone().sub(towardPlanet.multiplyScalar(distance));
+  position.x += -towardPlanet.z * planet.size * 1.6;   // slide a bit sideways
+  position.z += towardPlanet.x * planet.size * 1.6;
+  position.y += planet.size * 1.2;
+  return { position: position, lookAt: planetPos };
+}
+
+// start a smooth camera flight. getEnd = a function that says where to end up.
+function flyTo(getEnd, seconds, whenDone) {
+  flight = {
+    time: 0, duration: seconds, getEnd: getEnd, whenDone: whenDone,
+    startPosition: camera.position.clone(),
+    startLookAt: controls.target.clone()
+  };
+}
+
+// makes movement start slow, speed up, then slow down at the end
+function smooth(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+// =====================================================================
+// STEP 8: THE BUTTONS AND INFO CARD
+// =====================================================================
+const homeScreen = document.getElementById('homeScreen');
+const hud = document.getElementById('hud');
+const infoCard = document.getElementById('infoCard');
+const planetBar = document.getElementById('planetBar');
+const hoverLabel = document.getElementById('hoverLabel');
+
+// make one button per planet in the bottom bar
+planets.forEach(function (planet) {
+  const button = document.createElement('button');
+  button.innerHTML = '<span style="color:' + planet.buttonColor + '">&#9679;</span> ' + planet.name;
+  button.onclick = function () { goToPlanet(planet); };
+  planet.button = button;
+  planetBar.appendChild(button);
+});
+
+function highlightButton(planetOrNull) {
+  planets.forEach(function (p) {
+    p.button.classList.toggle('active', p === planetOrNull);
+  });
+}
+
+function showInfoCard(planet) {
+  infoCard.innerHTML =
+    '<h2>' + planet.name + '</h2>' +
+    '<div class="subtitle">' + planet.subtitle + '</div>' +
+    '<div class="row"><span>Distance from Sun: </span>' + planet.distance + '</div>' +
+    '<div class="row"><span>Diameter: </span>' + planet.diameter + '</div>' +
+    '<div class="row"><span>Orbital period: </span>' + planet.period + '</div>' +
+    '<ul>' + planet.facts.map(function (f) { return '<li>' + f + '</li>'; }).join('') + '</ul>' +
+    '<button id="backButton" class="glass">Back to System</button>';
+  document.getElementById('backButton').onclick = backToSystem;
+  infoCard.classList.add('open');
+}
+
+function goToPlanet(planet) {
+  if (mode === 'home' || mode === 'goingHome') return;
+  focusedPlanet = planet;
+  mode = 'focus';
+  highlightButton(planet);
+  showInfoCard(planet);
+  flyTo(function () { return getFocusSpot(planet); }, 1.8);
+}
+
+function backToSystem() {
+  focusedPlanet = null;
+  mode = 'system';
+  highlightButton(null);
+  infoCard.classList.remove('open');
+  flyTo(function () { return { position: overviewPosition, lookAt: centerPoint }; }, 1.8);
+}
+
+// ENTER button: hide the title, swoop the camera in
+document.getElementById('enterButton').onclick = function () {
+  if (mode !== 'home' || flight) return;
+  homeScreen.classList.add('hidden');
+  flyTo(function () { return { position: overviewPosition, lookAt: centerPoint }; }, 4, function () {
+    mode = 'system';
+    controls.enabled = true;
+  });
+  setTimeout(function () { hud.classList.add('visible'); }, 2500);
+};
+
+// HOME button: fly back out and bring the title screen back
+document.getElementById('homeButton').onclick = function () {
+  if (mode === 'home' || mode === 'goingHome') return;
+  focusedPlanet = null;
+  mode = 'goingHome';
+  controls.enabled = false;
+  infoCard.classList.remove('open');
+  highlightButton(null);
+  hud.classList.remove('visible');
+  flyTo(function () { return { position: getHomePosition(), lookAt: centerPoint }; }, 2.8, function () {
+    mode = 'home';
+  });
+  setTimeout(function () { homeScreen.classList.remove('hidden'); }, 1800);
+};
+
+// PAUSE button
+document.getElementById('pauseButton').onclick = function (event) {
+  paused = !paused;
+  event.target.textContent = paused ? 'Play' : 'Pause';
+};
+
+// =====================================================================
+// STEP 9: HOVERING AND CLICKING PLANETS
+// A "raycaster" shoots an invisible line from the mouse into the scene
+// and tells us which ball it hit first.
+// =====================================================================
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+let mouseDownAt = null;
+
+function whichPlanetIsUnder(event) {
+  mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(clickableBalls);
+  return hits.length > 0 ? hits[0].object.userData.planet : null;
+}
+
+renderer.domElement.addEventListener('pointermove', function (event) {
+  if (mode === 'home' || mode === 'goingHome') { hoverLabel.style.opacity = 0; return; }
+  const planet = whichPlanetIsUnder(event);
+  renderer.domElement.style.cursor = planet ? 'pointer' : 'grab';
+  if (planet) {
+    hoverLabel.textContent = planet.name;
+    hoverLabel.style.left = (event.clientX + 14) + 'px';
+    hoverLabel.style.top = (event.clientY - 30) + 'px';
+    hoverLabel.style.opacity = 1;
+  } else {
+    hoverLabel.style.opacity = 0;
+  }
+});
+
+renderer.domElement.addEventListener('pointerdown', function (event) {
+  mouseDownAt = { x: event.clientX, y: event.clientY };
+});
+
+renderer.domElement.addEventListener('pointerup', function (event) {
+  if (!mouseDownAt || (mode !== 'system' && mode !== 'focus')) return;
+  // only count it as a click if the mouse barely moved (otherwise the user was dragging)
+  const moved = Math.hypot(event.clientX - mouseDownAt.x, event.clientY - mouseDownAt.y);
+  if (moved < 5) {
+    const planet = whichPlanetIsUnder(event);
+    if (planet && planet !== focusedPlanet) goToPlanet(planet);
+  }
+  mouseDownAt = null;
+});
+
+window.addEventListener('resize', function () {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// =====================================================================
+// STEP 10: THE ANIMATION LOOP
+// This function runs about 60 times every second. Each time it moves
+// things a tiny bit, then draws the picture.
+// =====================================================================
+camera.position.copy(getHomePosition());
+camera.lookAt(centerPoint);
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);          // "call me again next frame"
+  const delta = Math.min(clock.getDelta(), 0.05);   // seconds since last frame
+
+  // move and spin the planets
+  planets.forEach(function (planet) {
+    if (planet.name === 'Sun') {
+      planet.ball.rotation.y += delta * 0.05;
+      return;
+    }
+    planet.ball.rotation.y += delta * planet.spinSpeed;
+    if (!paused) {
+      planet.angle += delta * planet.orbitSpeed;
+      planet.holder.position.x = Math.cos(planet.angle) * planet.orbitDistance;
+      planet.holder.position.z = Math.sin(planet.angle) * planet.orbitDistance;
+    }
+  });
+
+  // very slow star drift
+  starLayers.forEach(function (layer) { layer.rotation.y += delta * 0.003; });
+
+  // camera logic
+  if (flight) {
+    // we are in the middle of a smooth flight
+    flight.time += delta;
+    const progress = Math.min(flight.time / flight.duration, 1);
+    const amount = smooth(progress);
+    const end = flight.getEnd();
+    camera.position.lerpVectors(flight.startPosition, end.position, amount);
+    controls.target.lerpVectors(flight.startLookAt, end.lookAt, amount);
+    camera.lookAt(controls.target);
+    if (progress >= 1) {
+      const finished = flight.whenDone;
+      flight = null;
+      if (finished) finished();
+    }
+  }
+  else if (mode === 'home') {
+    // title screen: camera circles slowly
+    homeAngle += delta * 0.05;
+    camera.position.copy(getHomePosition());
+    camera.lookAt(centerPoint);
+    controls.target.copy(centerPoint);
+  }
+  else if (mode === 'focus' && focusedPlanet) {
+    // follow the planet as it moves along its orbit
+    const planetPos = getPlanetPosition(focusedPlanet);
+    camera.position.add(planetPos.clone().sub(controls.target));
+    controls.target.copy(planetPos);
+  }
+
+  if (controls.enabled) controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
